@@ -327,6 +327,12 @@
     overflow: auto;
 }
 
+// Structured JSON body (see jsonBodyHtml — our own escaped markup)
+.json-body .j-key { color: #56b6c2; }
+.json-body .j-str { color: #7fb46a; }
+.json-body .j-num { color: #d8a24a; }
+.json-body .j-kw { color: #b48ead; }
+
 .lvl-error .r-text {
     color: #e06c75;
 }

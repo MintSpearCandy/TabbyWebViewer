@@ -7,7 +7,7 @@
 import {
     AfterViewInit, ChangeDetectorRef, Component, ElementRef, Injector, Input, NgZone, OnDestroy, OnInit, ViewChild,
 } from '@angular/core'
-import { AppService, BaseTabComponent, ConfigService, HotkeysService, RecoveryToken, SplitTabComponent } from 'tabby-core'
+import { AppService, BaseTabComponent, ConfigService, HotkeysService, RecoveryToken, SplitTabComponent, TranslateService } from 'tabby-core'
 import { hostnameOf, makeWebViewerProfile, newPartitionId, normalizeUrl, partitionName, WebViewerProfile } from './api'
 import { ensureClientCertificateSupport } from './clientCerts'
 import { currentWebContents, currentWindow, focusedWebContentsId } from './electronApi'
@@ -62,6 +62,9 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
     canGoForward = false
     loading = false
     loadError: LoadErrorInfo | null = null
+    /** True when loadError is a certificate error (ERR_CERT_*) — the DOM
+     *  interstitial then offers a "proceed anyway" choice. */
+    certError = false
     hasUrl: boolean
 
     view: ViewerView | null = null
@@ -80,6 +83,15 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
     /** Dock reason we last handed the keyboard to Tabby's DOM for. */
     private keyboardHandoff: string | null = null
 
+    /**
+     * Disables display of the dynamic title provided by the page
+     * (<title> changes) — the tab keeps its static title instead. Assigned
+     * by the profile launcher (same convention as terminal tabs: the input
+     * arrives via tabsService's Object.assign, the component guards its own
+     * dynamic-title source).
+     */
+    disableDynamicTitle = false
+
     constructor (
         injector: Injector,
         private app: AppService,
@@ -87,8 +99,14 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
         private hotkeys: HotkeysService,
         private zone: NgZone,
         private cdr: ChangeDetectorRef,
+        private translateSvc: TranslateService,
     ) {
         super(injector)
+    }
+
+    /** Translation helper for the template. */
+    t (key: string): string {
+        return this.translateSvc.instant(key)
     }
 
     ngOnInit (): void {
@@ -99,7 +117,11 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
         this.partitionId = this.profile.options.partitionId
         this.hasUrl = !!this.profile.options.url?.trim()
         this.addressBar = this.profile.options.url ?? ''
-        this.setTitle(this.hasUrl ? hostnameOf(this.profile.options.url) : 'Web viewer')
+        // Static title policy: the launcher-provided name (profile name) when
+        // dynamic titles are disabled, otherwise the URL hostname
+        this.setTitle(this.disableDynamicTitle && this.title
+            ? this.title
+            : this.hasUrl ? hostnameOf(this.profile.options.url) : this.translateSvc.instant('Web viewer'))
         this.icon = this.profile.icon || 'fas fa-globe'
 
         this.subscribeUntilDestroyed(this.visibility$, v => this.onViewVisibility(v))
@@ -151,7 +173,13 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
             },
             {
                 onDidNavigate: url => this.zone.run(() => this.onNavigated(url)),
-                onTitle: title => this.zone.run(() => this.setTitle(title || 'Web viewer')),
+                onTitle: title => this.zone.run(() => {
+                    // page <title> changes are the DYNAMIC title source —
+                    // suppressed when the profile disables dynamic titles
+                    if (!this.disableDynamicTitle) {
+                        this.setTitle(title || this.translateSvc.instant('Web viewer'))
+                    }
+                }),
                 onLoading: b => this.zone.run(() => {
                     this.loading = b
                     this.cdr.detectChanges()
@@ -218,6 +246,7 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
         this.addressBar = url
         this.profile.options.url = url
         this.loadError = null
+        this.certError = false
         this.hasUrl = true
         this.setDock('state', false)
         this.updateNavState()
@@ -228,6 +257,7 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
 
     private onLoadError (err: LoadErrorInfo): void {
         this.loadError = err
+        this.certError = ViewerView.isCertificateError(err.code)
         this.setDock('state', true)  // the error page is DOM
         this.cdr.detectChanges()
     }
@@ -602,6 +632,7 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
         const url = normalizeUrl(this.addressBar)
         if (url) {
             this.loadError = null
+            this.certError = false
             this.view!.navigate(url)
         }
         this.view?.focus()
@@ -624,7 +655,40 @@ export class WebViewerTabComponent extends BaseTabComponent implements OnInit, A
 
     reload (): void {
         this.loadError = null
+        this.certError = false
         this.view?.reload()
+        this.view?.focus()
+    }
+
+    /** Host of the failed URL, for the certificate warning interstitial. */
+    get errorHost (): string {
+        if (!this.loadError?.url) {
+            return ''
+        }
+        try {
+            return new URL(this.loadError.url).hostname
+        } catch {
+            return this.loadError.url
+        }
+    }
+
+    /**
+     * "Proceed anyway" on the certificate warning: record a host-scoped
+     * exception in this partition and reload. The exception is in-memory
+     * only — the next app start warns again.
+     */
+    proceedDespiteCertError (): void {
+        const failedUrl = this.loadError?.url
+        if (!failedUrl) {
+            return
+        }
+        this.loadError = null
+        this.certError = false
+        this.cdr.detectChanges()  // hide the interstitial immediately
+        // the bypass swaps the underlying webContents (fresh partition) —
+        // anything bound to the old id must go first
+        this.disposeRecorder()
+        this.view?.recreateForCertBypass(failedUrl)
         this.view?.focus()
     }
 

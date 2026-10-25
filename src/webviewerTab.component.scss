@@ -96,6 +96,17 @@
     word-break: break-all;
 }
 
+// Certificate warning variant: a red-tinted interstitial with a warning icon
+.cert-warning {
+    background: rgba(60, 20, 20, 0.55);
+
+    .cert-icon {
+        color: #e06c75;
+        font-size: 42px;
+        margin-bottom: 4px;
+    }
+}
+
 .webviewer-error-actions {
     display: flex;
     gap: 8px;

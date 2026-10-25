@@ -1,11 +1,18 @@
 import { Component } from '@angular/core'
-import { ConfigService } from 'tabby-core'
+import { ConfigService, TranslateService } from 'tabby-core'
 
 import { clearAllWebViewerData, listWebViewerPartitions } from './dataManagement'
+import { fillCount } from './i18n'
 
 /** @hidden */
 @Component({
     template: require('./settingsTab.component.pug'),
+    styles: [`
+        /* Match the profile-edit page: rows may wrap so wide controls can
+           take a full line below their description instead of being pinned
+           right of it at 33% width. */
+        :host .form-line { flex-wrap: wrap; }
+    `],
 })
 export class WebViewerSettingsTabComponent {
     defaultScheme: string
@@ -14,11 +21,20 @@ export class WebViewerSettingsTabComponent {
     clearing = false
     clearedMessage: string | null = null
 
-    constructor (public config: ConfigService) {
+    constructor (public config: ConfigService, private translateSvc: TranslateService) {
         this.defaultScheme = config.store.webviewer?.defaultScheme ?? 'https'
         const layout = config.store.webviewer?.recorderLayout
         this.recorderLayout = ['bottom', 'right', 'tab'].includes(layout) ? layout : 'right'
         this.partitionCount = listWebViewerPartitions().length
+    }
+
+    /** Translation helper for the template. */
+    t (key: string): string {
+        return this.translateSvc.instant(key)
+    }
+
+    get partitionLine (): string {
+        return fillCount(this.t('%n partition(s) currently exist (including panes from previous sessions).'), this.partitionCount)
     }
 
     save (): void {
@@ -38,7 +54,7 @@ export class WebViewerSettingsTabComponent {
         try {
             const n = await clearAllWebViewerData()
             this.partitionCount = listWebViewerPartitions().length
-            this.clearedMessage = `Cleared ${n} partition${n === 1 ? '' : 's'}`
+            this.clearedMessage = fillCount(this.t('Cleared %n partition(s).'), n)
         } finally {
             this.clearing = false
         }

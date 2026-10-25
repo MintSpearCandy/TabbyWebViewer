@@ -75,6 +75,16 @@ eq(parseNetworkFilter('status:3xx').test(entry({ status: 302, state: 'redirect' 
 eq(parseNetworkFilter('status:200').test(entry({ status: null, state: 'pending' })), false, 'pending fails status')
 eq(parseNetworkFilter('status:4xx').test(entry({ status: null })), false, 'pending fails status class')
 
+// ------------------------------------------------------------ body: content search
+eq(parseNetworkFilter('body:').error, 'Missing value for "body"', 'body: empty value')
+eq(parseNetworkFilter('body:secret').test(entry({ postData: '{"token":"SECRET-VALUE"}' })), true, 'body: request-body hit (case-insensitive)')
+eq(parseNetworkFilter('body:SECRET').test(entry({ responseBody: '{"n": 1, "tag": "secret"}' })), true, 'body: response-body hit')
+eq(parseNetworkFilter('body:secret').test(entry({ postData: null, responseBody: undefined })), false, 'body: uncaptured bodies miss')
+eq(parseNetworkFilter('body:absent').test(entry()), false, 'body: miss')
+eq(parseNetworkFilter('-body:secret').test(entry({ postData: 'secret' })), false, 'body: negated')
+eq(parseNetworkFilter('api body:token').test(entry({ postData: '{"token":1}' })), true, 'body: AND combo hit')
+eq(parseNetworkFilter('api body:nope').test(entry({ postData: '{"token":1}' })), false, 'body: AND combo miss')
+
 // ------------------------------------------------------------ combos
 eq(parseNetworkFilter('api -type:image method:GET').test(entry()), true, 'AND combo hit')
 eq(parseNetworkFilter('api type:image').test(entry()), false, 'AND combo miss')

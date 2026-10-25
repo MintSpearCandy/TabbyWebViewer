@@ -40,6 +40,16 @@ function startSite () {
             else if (u === '/logo.svg' || u === '/logo2.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); res.end(svg('#4af')) }
             else if (u === '/api/data') { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"n":1}') }
             else if (u === '/api/missing') { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{"e":"nope"}') }
+            else if (u === '/api/report') {
+                // structured JSON response + echoes the request body — fodder
+                // for the body: filter and the JSON body rendering
+                let body = ''
+                req.on('data', c => { body += c })
+                req.on('end', () => {
+                    res.writeHead(200, { 'content-type': 'application/json' })
+                    res.end(JSON.stringify({ echo: JSON.parse(body || '{}'), items: [{ id: 1, tag: 'NEEDLE-JSON' }, { id: 2, tag: 'other' }] }))
+                })
+            }
             else if (u === '/api/redirect') { res.writeHead(302, { location: '/api/data' }); res.end() }
             else { res.writeHead(404); res.end() }
         })
@@ -229,22 +239,18 @@ async function main () {
             && !!t.querySelector('.r-tab-label') && !!t.querySelector('.r-tab-count')
     })()`))
 
-    // header geometric stability, layout-mode aware:
-    //  - wide drawer (single line): tabs/actions keep identical positions on
-    //    every tab (the network-only tools live inside the row)
-    //  - narrow drawer (wrapped): the TABS block must stay put; the tools
-    //    legitimately move to a second line — assert instead that actions
-    //    stay right-aligned on whichever line they occupy
-    // In both modes the active tab's TOP edge must match an inactive tab's.
+    // header geometric stability — per-tab invariants only (drawer width can
+    // sit on the wrap boundary, so cross-tab position equality of the actions
+    // block is not a stable property; the actual UX contract is):
+    //  - the tabs block NEVER moves, whatever the tools do
+    //  - the actions block is ALWAYS right-aligned inside the header
+    //  - the active tab's TOP edge matches an inactive tab's
     const headerGeom = () => evaluate(ms, `(() => {
         const q = s => document.querySelector(s)
         const r = el => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), right: Math.round(b.right) } }
-        const header = q('.recorder-header'), tabs = q('.recorder-tabs'), tools = q('.recorder-tools'), actions = q('.recorder-actions')
+        const header = q('.recorder-header'), tabs = q('.recorder-tabs'), actions = q('.recorder-actions')
         if (!header || !tabs || !actions) return null
-        return JSON.stringify({
-            header: r(header), tabs: r(tabs), actions: r(actions),
-            wrapped: tools ? tools.getBoundingClientRect().y > tabs.getBoundingClientRect().y + 10 : false,
-        })
+        return JSON.stringify({ header: r(header), tabs: r(tabs), actions: r(actions) })
     })()`)
     const tabTops = () => evaluate(ms, `(() => {
         const act = document.querySelector('.recorder-tab.active')
@@ -261,13 +267,8 @@ async function main () {
         if (!g) { geomOk = false; geomWhy += ` ${name}:missing`; continue }
         // tabs never move in either mode
         if (g.tabs.x !== base.tabs.x || g.tabs.y !== base.tabs.y) { geomOk = false; geomWhy += ` ${name}:tabs-moved` }
-        if (!g.wrapped) {
-            // single line: actions keep their position
-            if (g.actions.x !== base.actions.x || g.actions.y !== base.actions.y) { geomOk = false; geomWhy += ` ${name}:actions-moved` }
-        } else {
-            // wrapped: actions right-aligned on their line (6px header padding)
-            if (Math.abs(g.actions.right - (g.header.right - 6)) > 3) { geomOk = false; geomWhy += ` ${name}:actions-not-right` }
-        }
+        // actions right-aligned (6px header padding), on whichever line
+        if (Math.abs(g.actions.right - (g.header.right - 6)) > 3) { geomOk = false; geomWhy += ` ${name}:actions-not-right` }
         const tops = await tabTops()
         if (tops === null || parseFloat(tops) > 0.3) { geomOk = false; geomWhy += ` ${name}:tops=${tops}` }
     }
@@ -307,6 +308,7 @@ async function main () {
         fetch('/api/data').then(r => r.json()).then(j => console.log('data ok ' + j.n)).catch(() => {})
         fetch('/api/missing').catch(() => {})
         fetch('/api/redirect').catch(() => {})
+        fetch('/api/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sent: 'NEEDLE-REQ' }) }).catch(() => {})
         const name = document.querySelector('#name'); name.value = 'Tabby'
         name.dispatchEvent(new Event('input', { bubbles: true }))
         const pw = document.querySelector('#pw'); pw.value = 'secret123'
@@ -622,6 +624,71 @@ async function main () {
     check('filter error surfaced, list unfiltered', /Unknown filter key/.test(errShown) && allCount === netCount,
         `${errShown} / rows ${allCount} vs ${netCount}`)
     await evaluate(ms, SET_FILTER(''))
+
+    // body: content search — the /api/report POST carries NEEDLE-REQ in its
+    // request body and NEEDLE-JSON in its JSON response
+    await evaluate(ms, SET_FILTER('body:NEEDLE-JSON'))
+    await sleep(400)
+    const bodyHit = await evaluate(ms, `(() => {
+        const rows = [...document.querySelectorAll('.net-row')]
+        return JSON.stringify({ n: rows.length, report: rows.some(r => r.textContent.includes('/api/report')) })
+    })()`)
+    const bh = JSON.parse(bodyHit)
+    check('filter body: matches by response content', bh.n === 1 && bh.report, bodyHit)
+    await evaluate(ms, SET_FILTER('body:needle-req'))
+    await sleep(400)
+    check('filter body: matches by request content (case-insensitive)',
+        await evaluate(ms, `document.querySelectorAll('.net-row').length`) === 1)
+    await evaluate(ms, SET_FILTER('body:zzz-nope'))
+    await sleep(400)
+    check('filter body: no content match → empty list',
+        await evaluate(ms, `document.querySelectorAll('.net-row').length`) === 0)
+    await evaluate(ms, SET_FILTER(''))
+
+    // structured JSON bodies: expand /api/report → Response body section shows
+    // the pretty-printed, highlighted JSON (2-space indent + token spans)
+    await evaluate(ms, `(() => {
+        const row = [...document.querySelectorAll('.net-row')].find(r => r.textContent.includes('/api/report'))
+        if (!row) return 'no-row'
+        row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        row.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+        row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        const head = [...row.querySelectorAll('.nd-section-head')].find(h => h.textContent.includes('Response body'))
+        head?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        return 'ok'
+    })()`)
+    await sleep(500)
+    const jsonDiag = await evaluate(ms, `(() => {
+        const row = [...document.querySelectorAll('.net-row')].find(r => r.textContent.includes('/api/report'))
+        if (!row) return JSON.stringify({ err: 'no-row', n: document.querySelectorAll('.net-row').length })
+        const heads = [...row.querySelectorAll('.nd-section-head')].map(h => h.textContent.trim().slice(0, 18))
+        const jsonPres = [...row.querySelectorAll('.json-body')].map(p => (p.textContent || '').slice(0, 400))
+        const rawPres = [...row.querySelectorAll('.nd-section-body pre:not(.json-body)')].map(p => (p.textContent || '').slice(0, 60))
+        return JSON.stringify({ heads, jsonPres, rawPres })
+    })()`)
+    const jd = JSON.parse(jsonDiag)
+    const hlOk = await evaluate(ms, `(() => {
+        const pre = document.querySelector('.net-row .json-body')
+        return !!pre && !!pre.querySelector('.j-key') && !!pre.querySelector('.j-str') && !!pre.querySelector('.j-num')
+    })()`)
+    check('structured JSON body rendered (pretty + highlighted + marker)',
+        !jd.err && jd.jsonPres.some(p => p.includes('NEEDLE-JSON') && p.includes('\n'))
+            && jd.rawPres.length === 0 && hlOk,
+        jsonDiag)
+    // open the Request body section of the same row — the echoed JSON gets
+    // the same structured rendering
+    await evaluate(ms, `(() => {
+        const row = [...document.querySelectorAll('.net-row')].find(r => r.textContent.includes('/api/report'))
+        const head = [...(row?.querySelectorAll('.nd-section-head') || [])].find(h => h.textContent.includes('Request body'))
+        head?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        return !!head
+    })()`)
+    await sleep(400)
+    check('request body rendered structured (echoed NEEDLE-REQ)', await evaluate(ms, `(() => {
+        const pres = [...document.querySelectorAll('.net-row .json-body')]
+        return pres.some(p => (p.textContent || '').includes('NEEDLE-REQ'))
+    })()`))
+
 
     // network row → inline multi-level detail (DevTools-style lazy sections)
     await evaluate(ms, `document.querySelector('.net-row')?.click()`)

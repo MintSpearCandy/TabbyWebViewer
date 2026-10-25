@@ -44,15 +44,29 @@ export class ViewerView {
     /** webContents ids of all live views — used to attribute app-level events. */
     private static readonly liveIds = new Set<number>()
 
+    /**
+     * Hosts the user explicitly approved after a certificate warning, per
+     * partition (panes of one profile share a partition, hence share the
+     * exception — like a browser's per-site memory). In-memory only: a fresh
+     * app start re-warns, an approval never outlives the session.
+     */
+    private static readonly approvedCertHosts = new Map<string, Set<string>>()
+
+    /** Certificate-error net codes (ERR_CERT_* family). */
+    static isCertificateError (code: number): boolean {
+        return code <= -200 && code >= -250
+    }
+
     static isWebViewerWebContents (id: number): boolean {
         return ViewerView.liveIds.has(id)
     }
 
-    readonly webContents: any
+    webContents: any
     private view: any
     private win: any
     private hostEl: HTMLElement
     private partition: string
+    private ignoreCertErrors: boolean
     /**
      * Polled each frame: in a split layout the spanner overlaps a few px into
      * the pane, so the view insets from the host rect to stay off it. Done in
@@ -71,26 +85,45 @@ export class ViewerView {
     constructor (opts: { partition: string, ignoreCertErrors: boolean, hostEl: HTMLElement, isSplit?: () => boolean },
                  private handlers: ViewerViewHandlers) {
         this.partition = opts.partition
+        this.ignoreCertErrors = opts.ignoreCertErrors
         this.hostEl = opts.hostEl
         this.isSplit = opts.isSplit ?? (() => false)
 
+        this.win = currentWindow()
+        this.createViewObject()
+        this.setVisible(false)  // stays hidden until the tab's visibility$ fires
+    }
+
+    /**
+     * Creates the native view (and its session's certificate verify proc) for
+     * the CURRENT this.partition. Split out of the constructor so a cert
+     * bypass can rebuild the view under a derived partition.
+     */
+    private createViewObject (): void {
         // Session config must happen before the view loads: the verify proc
-        // is sticky on a persistent session, so the non-ignoring branch
-        // resets it explicitly (an earlier pane may have set one).
+        // is sticky on a persistent session, so a proc is ALWAYS installed
+        // (resetting to null would let an earlier pane's proc leak in).
         // fromPartition(partition) returns the same main-process session the
         // view will use via the partition string in webPreferences.
-        const ses = sessionFromPartition(opts.partition)
-        if (opts.ignoreCertErrors) {
-            ses.setCertificateVerifyProc((_request: any, callback: (result: number) => void) => callback(0))
-        } else {
-            ses.setCertificateVerifyProc(null)
-        }
+        const ses = sessionFromPartition(this.partition)
+        const partition = this.partition
+        ses.setCertificateVerifyProc((request: any, callback: (result: number) => void) => {
+            if (this.ignoreCertErrors) {
+                callback(0)  // profile opts in: trust everything
+                return
+            }
+            const approved = ViewerView.approvedCertHosts.get(partition)
+            if (approved?.has(String(request.hostname || ''))) {
+                callback(0)  // user explicitly proceeded past the warning
+                return
+            }
+            callback(-3)  // keep Chromium's own verdict
+        })
 
         const WebContentsView = getWebContentsViewClass()
-        this.win = currentWindow()
         this.view = new WebContentsView({
             webPreferences: {
-                partition: opts.partition,
+                partition: this.partition,
                 contextIsolation: true,
                 sandbox: true,
             },
@@ -100,7 +133,6 @@ export class ViewerView {
         this.win.contentView.addChildView(this.view)
         this.zoomFactor = currentWebContents().getZoomFactor()
         this.wireEvents()
-        this.setVisible(false)  // stays hidden until the tab's visibility$ fires
     }
 
     private wireEvents (): void {
@@ -207,6 +239,52 @@ export class ViewerView {
     }
 
     // ---------------------------------------------------------- actions ---
+
+    /**
+     * "Proceed anyway" on the certificate warning. Chromium caches the cert
+     * rejection per session/network context — a plain re-navigation keeps
+     * failing WITHOUT consulting the verify proc again (tested: reload,
+     * about:blank bounce, cache-busted URL, stop, proc re-registration,
+     * closeAllConnections, a fresh view on the same session — all replay the
+     * cached error). The escape is a DERIVED partition ("<partition>~cert"):
+     * a fresh session has no cached verdict; its verify proc (installed by
+     * createViewObject) accepts the approved host. The derived partition
+     * persists, so repeat "proceed" visits (also after restarts) keep their
+     * cookies/login. Callers must first drop anything bound to the old
+     * webContents id (e.g. an attached session recorder).
+     */
+    recreateForCertBypass (url: string): void {
+        let host = ''
+        try {
+            host = new URL(url).hostname
+        } catch {
+            return  // unparseable URL — nothing to approve
+        }
+        const derived = this.partition + '~cert'
+        const approved = ViewerView.approvedCertHosts.get(derived) ?? new Set<string>()
+        approved.add(host)
+        ViewerView.approvedCertHosts.set(derived, approved)
+
+        // swap: old view out (hidden first to avoid a flash of both), new one in
+        const oldView = this.view
+        const oldWc = this.webContents
+        try { oldWc.removeAllListeners?.() } catch { /* already gone */ }
+        try { this.win.contentView.removeChildView(oldView) } catch { /* already gone */ }
+        ViewerView.liveIds.delete(oldWc.id)
+        try { oldWc.destroy?.() } catch { /* already gone */ }
+
+        this.partition = derived
+        this.createViewObject()
+        if (this.visibleFlag) {
+            this.view.setVisible(true)
+            this.boundsKey = ''
+            if (this.rafId === null) {
+                this.rafId = requestAnimationFrame(() => this.syncFrame())
+            }
+        }
+        this.webContents.loadURL(url).catch(() => { /* surfaced via did-fail-load */ })
+    }
+
     navigate (url: string): void {
         this.webContents.loadURL(url).catch(() => { /* surfaced via did-fail-load */ })
     }

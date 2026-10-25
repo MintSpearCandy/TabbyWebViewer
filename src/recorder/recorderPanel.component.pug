@@ -22,7 +22,7 @@
                 input.form-control.form-control-sm.recorder-filter(
                     [(ngModel)]='networkFilterExpr',
                     (ngModelChange)='onFilterChange()',
-                    placeholder='api  -type:image  method:POST  status:4xx  /\\.js$/',
+                    placeholder='api  -type:image  method:POST  status:4xx  body:token  /\\.js$/',
                     spellcheck='false')
             .recorder-actions
                 button.btn.btn-sm.btn-link((click)='exportSession()', title='Export session (JSON)')
@@ -98,7 +98,10 @@
                                 i.fas([ngClass]='netSectionOpen(e.id, "reqBody", false) ? "fa-caret-down" : "fa-caret-right"')
                                 | Request body
                             .nd-section-body(*ngIf='netSectionOpen(e.id, "reqBody", false)')
-                                pre.row-detail-text {{e.postData}}
+                                pre.row-detail-text.json-body(*ngIf='jsonTokens(e.postData)')
+                                    span(*ngFor='let tk of jsonTokens(e.postData)', [class.j-key]='tk[0] === "j-key"', [class.j-str]='tk[0] === "j-str"',
+                                        [class.j-num]='tk[0] === "j-num"', [class.j-kw]='tk[0] === "j-kw"') {{tk[1]}}
+                                pre.row-detail-text(*ngIf='!jsonTokens(e.postData)') {{e.postData}}
                         .nd-section
                             .nd-section-head((click)='toggleNetSection(e.id, "resHeaders", false); $event.stopPropagation()')
                                 i.fas([ngClass]='netSectionOpen(e.id, "resHeaders", false) ? "fa-caret-down" : "fa-caret-right"')
@@ -112,7 +115,10 @@
                                 i.fas([ngClass]='netSectionOpen(e.id, "resBody", false) ? "fa-caret-down" : "fa-caret-right"')
                                 | Response body
                             .nd-section-body(*ngIf='netSectionOpen(e.id, "resBody", false)')
-                                pre.row-detail-text(*ngIf='e.responseBody') {{e.responseBody}}
+                                pre.row-detail-text.json-body(*ngIf='jsonTokens(e.responseBody)')
+                                    span(*ngFor='let tk of jsonTokens(e.responseBody)', [class.j-key]='tk[0] === "j-key"', [class.j-str]='tk[0] === "j-str"',
+                                        [class.j-num]='tk[0] === "j-num"', [class.j-kw]='tk[0] === "j-kw"') {{tk[1]}}
+                                pre.row-detail-text(*ngIf='!jsonTokens(e.responseBody)') {{e.responseBody}}
                 .recorder-note(*ngIf='networkHidden > 0') … {{networkHidden}} earlier entries hidden — export for full data
             .recorder-scroll(*ngIf='activeTab === "events"')
                 .event-row(*ngFor='let e of eventRows; trackBy: trackById',

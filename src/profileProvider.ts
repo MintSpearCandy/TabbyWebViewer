@@ -1,7 +1,8 @@
 import { Injectable } from '@angular/core'
-import { NewTabParameters, PartialProfile, QuickConnectProfileProvider } from 'tabby-core'
+import { LocaleService, NewTabParameters, PartialProfile, QuickConnectProfileProvider, TranslateService } from 'tabby-core'
 
 import { hostnameOf, parseQuickConnectQuery, WEBVIEWER_PROFILE_TYPE, WebViewerProfile } from './api'
+import { WebViewerI18n } from './i18n'
 import { WebViewerProfileSettingsComponent } from './profileSettings.component'
 import { WebViewerTabComponent } from './webviewerTab.component'
 
@@ -9,7 +10,6 @@ import { WebViewerTabComponent } from './webviewerTab.component'
 @Injectable({ providedIn: 'root' })
 export class WebViewerProfileProvider extends QuickConnectProfileProvider<WebViewerProfile> {
     id = 'webviewer'
-    name = 'Web viewer'
     settingsComponent = WebViewerProfileSettingsComponent
     configDefaults = {
         options: {
@@ -17,6 +17,26 @@ export class WebViewerProfileProvider extends QuickConnectProfileProvider<WebVie
             partitionId: null,
             ignoreCertErrors: false,
         },
+    }
+
+    /** Plain property (the base declares it as one — an accessor override is
+     *  a TS error); kept fresh by re-assigning on every locale change. */
+    name = 'Web viewer'
+
+    constructor (
+        private translate: TranslateService,
+        locale: LocaleService,
+        // injected for its side effect: instantiates on first injection and
+        // merges our zh-CN table into the host TranslateService at load
+        i18n: WebViewerI18n,
+    ) {
+        super()
+        void i18n
+        const set = () => {
+            this.name = this.translate.instant('Web viewer')
+        }
+        set()
+        locale.localeChanged$.subscribe(set)
     }
 
     async getBuiltinProfiles (): Promise<PartialProfile<WebViewerProfile>[]> {
@@ -28,7 +48,7 @@ export class WebViewerProfileProvider extends QuickConnectProfileProvider<WebVie
             {
                 id: 'webviewer',
                 type: WEBVIEWER_PROFILE_TYPE,
-                name: 'Web viewer',
+                name: this.translate.instant('Web viewer'),
                 icon: 'fas fa-globe',
                 isBuiltin: true,
                 options: {
@@ -64,7 +84,7 @@ export class WebViewerProfileProvider extends QuickConnectProfileProvider<WebVie
     }
 
     getSuggestedName (profile: PartialProfile<WebViewerProfile>): string | null {
-        return profile.options?.url ? hostnameOf(profile.options.url) : 'Web viewer'
+        return profile.options?.url ? hostnameOf(profile.options.url) : this.translate.instant('Web viewer')
     }
 
     getDescription (profile: PartialProfile<WebViewerProfile>): string {

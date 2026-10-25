@@ -691,6 +691,55 @@ export class RecorderPanelComponent implements OnInit, OnDestroy {
         return Object.keys(h).map(k => [k, h[k]] as [string, string])
     }
 
+    /**
+     * Structured rendering for JSON bodies: pretty-print (2-space indent) and
+     * split into [class, text] tokens (key / str / num / kw / plain) that the
+     * template renders as colored spans. Returns null when the text is not a
+     * JSON object/array (the raw <pre> fallback then shows it verbatim).
+     * Rendered via plain Angular bindings — no innerHTML, no sanitizer.
+     */
+    jsonTokens (raw: string | null | undefined): Array<[string, string]> | null {
+        if (!raw) {
+            return null
+        }
+        let parsed: any
+        try {
+            parsed = JSON.parse(raw)
+        } catch {
+            return null
+        }
+        if (parsed === null || typeof parsed !== 'object') {
+            return null  // scalars ("42", "\"x\"") keep the raw presentation
+        }
+        const pretty = JSON.stringify(parsed, null, 2)
+        const out: Array<[string, string]> = []
+        // single pass: strings (key vs value by the trailing colon), JSON
+        // literals, numbers; everything between matches is plain punctuation
+        const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(?:true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g
+        let last = 0
+        let m: RegExpExecArray | null
+        while ((m = re.exec(pretty)) !== null) {
+            if (m.index > last) {
+                out.push(['plain', pretty.slice(last, m.index)])
+            }
+            if (m[1] !== undefined) {
+                out.push([m[2] !== undefined ? 'j-key' : 'j-str', m[1]])
+                if (m[2] !== undefined) {
+                    out.push(['plain', m[2]])
+                }
+            } else if (m[0] === 'true' || m[0] === 'false' || m[0] === 'null') {
+                out.push(['j-kw', m[0]])
+            } else {
+                out.push(['j-num', m[0]])
+            }
+            last = m.index + m[0].length
+        }
+        if (last < pretty.length) {
+            out.push(['plain', pretty.slice(last)])
+        }
+        return out.length ? out : null
+    }
+
     netStatusClass (e: NetworkEntry): string {
         if (e.state === 'failed' || (e.status !== null && e.status >= 400)) {
             return 'st-err'

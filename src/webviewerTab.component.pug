@@ -1,12 +1,12 @@
 .webviewer-root
     .webviewer-toolbar((click)='onToolbarClick($event)')
-        button.btn.btn-sm.btn-link((click)='reload()', title='Reload (F5)', *ngIf='!loading')
+        button.btn.btn-sm.btn-link((click)='reload()', [title]="t('Reload (F5)')", *ngIf='!loading')
             i.fas.fa-rotate-right
-        button.btn.btn-sm.btn-link((click)='stopLoading()', title='Stop', *ngIf='loading')
+        button.btn.btn-sm.btn-link((click)='stopLoading()', [title]="t('Stop')", *ngIf='loading')
             i.fas.fa-xmark
-        button.btn.btn-sm.btn-link((click)='goBack()', [disabled]='!canGoBack', title='Back (Alt+Left)')
+        button.btn.btn-sm.btn-link((click)='goBack()', [disabled]='!canGoBack', [title]="t('Back (Alt+Left)')")
             i.fas.fa-arrow-left
-        button.btn.btn-sm.btn-link((click)='goForward()', [disabled]='!canGoForward', title='Forward (Alt+Right)')
+        button.btn.btn-sm.btn-link((click)='goForward()', [disabled]='!canGoForward', [title]="t('Forward (Alt+Right)')")
             i.fas.fa-arrow-right
         input.form-control.form-control-sm.webviewer-address(
             #addressBarInput,
@@ -14,18 +14,18 @@
             [(ngModel)]='addressBar',
             (keydown.enter)='!$event.isComposing && onAddressEnter()',
             (keyup.escape)='!$event.isComposing && onAddressEscape()',
-            placeholder='Enter a URL…',
+            [placeholder]="t('Enter a URL…')",
             spellcheck='false')
-        button.btn.btn-sm.btn-link((click)='toggleDevTools()', title='Developer tools (F12)')
+        button.btn.btn-sm.btn-link((click)='toggleDevTools()', [title]="t('Developer tools (F12)')")
             i.fas.fa-code
         button.btn.btn-sm.btn-link((click)='toggleRecording()',
             [class.recording-active]='recorder?.state === "recording"',
-            title='Session recorder (console · network · events)')
+            [title]="t('Session recorder (console · network · events)')")
             i.fas.fa-circle-dot
         button.btn.btn-sm.btn-link((click)='clearBrowsingData()',
-            title="Clear this pane's browsing data (cookies, storage, cache)")
+            [title]="t('Clear pane browsing data (cookies, storage, cache)')")
             i.fas.fa-eraser
-        button.btn.btn-sm.btn-link((click)='openInSystemBrowser()', title='Open in system browser')
+        button.btn.btn-sm.btn-link((click)='openInSystemBrowser()', [title]="t('Open in system browser')")
             i.fas.fa-arrow-up-right-from-square
     .webviewer-body([class.wv-right]='bodyHasRightDrawer')
         webviewer-recorder-panel(
@@ -37,10 +37,22 @@
         .webviewer-content(#content)
             .webviewer-empty(*ngIf='!hasUrl && !loadError')
                 i.fas.fa-globe
-                p Enter a URL in the address bar above
-            .webviewer-error(*ngIf='loadError')
-                h5 {{loadError.description || 'Failed to load page'}}
-                p.text-muted {{loadError.url}} — error {{loadError.code}}
+                p {{t('Enter a URL in the address bar above')}}
+            .webviewer-error.cert-warning(*ngIf='loadError && certError')
+                .cert-icon i.fas.fa-triangle-exclamation
+                h5 {{t('Your connection is not private')}}
+                p.text-muted {{t('Certificate warning body')}}
+                p.text-muted
+                    strong {{errorHost}}
+                    |  — {{t('error')}} {{loadError.code}} ({{loadError.description}})
                 .webviewer-error-actions
-                    button.btn.btn-primary((click)='reload()') Reload
-                    button.btn.btn-secondary((click)='openInSystemBrowser()') Open in system browser
+                    button.btn.btn-danger((click)='proceedDespiteCertError()')
+                        | {{t('Proceed anyway (unsafe)')}}
+                    button.btn.btn-secondary((click)='reload()') {{t('Reload')}}
+                    button.btn.btn-secondary((click)='openInSystemBrowser()') {{t('Open in system browser')}}
+            .webviewer-error(*ngIf='loadError && !certError')
+                h5 {{loadError.description || t('Failed to load page')}}
+                p.text-muted {{loadError.url}} — {{t('error')}} {{loadError.code}}
+                .webviewer-error-actions
+                    button.btn.btn-primary((click)='reload()') {{t('Reload')}}
+                    button.btn.btn-secondary((click)='openInSystemBrowser()') {{t('Open in system browser')}}

@@ -11,7 +11,9 @@
  *                  are a parse error — but a tail like `users` in
  *                  `/api/users` is NOT a flags attempt, so that token is a
  *                  plain substring)
- *   key:value      predicate — method:, type:, domain:, mime:, status:, has:
+ *   key:value      predicate — method:, type:, domain:, mime:, status:, has:,
+ *                  body: (substring on the captured request OR response
+ *                  body, case-insensitive — "search request content")
  *
  * A parse error yields { ok: false, error } with a MATCH-ALL test() so a
  * typo never silently hides everything — the panel surfaces the error
@@ -140,6 +142,12 @@ function parseToken (raw: string): TokenTest | string {
                 return `Unknown "has:" value "${value}" (only has:body)`
             }
             test = e => e.hasBody
+        } else if (key === 'body') {
+            // content search: substring over whatever body text was captured
+            // (request body and response body; uncaptured bodies just miss)
+            const s = value.toLowerCase()
+            test = e => (e.postData ?? '').toLowerCase().includes(s)
+                || (e.responseBody ?? '').toLowerCase().includes(s)
         } else {
             return `Unknown filter key "${key}"`
         }

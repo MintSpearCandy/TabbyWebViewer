@@ -22,6 +22,26 @@ const check = (ok, label, extra = '') => {
 }
 
 async function main () {
+    // hard-close any leftover modal FIRST: a lingering backdrop covers the
+    // window and the occlusion watchers dock every pane's view (by design),
+    // which fails the "glued on screen" assertions below. Synthetic Escape
+    // does NOT close ngbModal — click the backdrop (its dismiss handler).
+    const targets0 = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+    const main0 = targets0.filter(t => t.type === 'page').find(t => t.url.includes('index'))
+    const ws0 = new WebSocket(main0.webSocketDebuggerUrl)
+    await new Promise((res, rej) => { ws0.addEventListener('open', res); ws0.addEventListener('error', rej) })
+    let id0 = 0
+    const pend0 = new Map()
+    ws0.addEventListener('message', ev => { const m = JSON.parse(ev.data); if (m.id !== undefined && pend0.has(m.id)) { pend0.get(m.id)(m); pend0.delete(m.id) } })
+    const ev0 = async ex => (await new Promise(r => { const i = ++id0; pend0.set(i, r); ws0.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: ex, returnByValue: true } })) })).result?.result?.value
+    for (let i = 0; i < 5 && await ev0(`!!document.querySelector('.modal-backdrop, ngb-modal-window')`); i++) {
+        await ev0(`(() => { document.querySelector('.modal-backdrop')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); document.querySelector('ngb-modal-window .close, .modal-header button.close')?.click(); return 1 })()`)
+        await sleep(700)
+    }
+    const modalGone = !(await ev0(`!!document.querySelector('.modal-backdrop, ngb-modal-window')`))
+    console.log(modalGone ? 'precheck: no lingering modal' : 'precheck: WARNING modal still open')
+    ws0.close()
+
     const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
     const main = targets.filter(t => t.type === 'page').find(t => t.url.includes('index'))
     if (!main) { throw new Error('main window target not found') }
@@ -74,30 +94,33 @@ async function main () {
     if (picked !== 'ok') { throw new Error('profile option not found — run scripts/addWvTestProfile.js and restart') }
     await sleep(6000)
 
-    // 4. the swapped-in pane must be rendered: its on-screen host rect must
-    //    have a native view glued to it (geometry match, zoom-aware)
+    // 4. the swapped-in pane must be rendered: at least one example.com view
+    //    (the profile URL) must be glued to SOME on-screen host rect.
+    //    (Anchor on the URL, not on "the first on-screen pane" — a split can
+    //    hold several webviewer panes and DOM order does not follow visual
+    //    order, so the first pane is not reliably the swapped one.)
     const state = JSON.parse(await evaluate(`(() => {
         const r = require('@electron/remote')
         const win = r.getCurrentWindow()
         const f = win.webContents.getZoomFactor()
-        const host = [...document.querySelectorAll('webviewer-tab')]
+        const hosts = [...document.querySelectorAll('webviewer-tab')]
             .map(t => t.querySelector('.webviewer-content'))
-            .find(c => { const b = c.getBoundingClientRect(); return b.x > -100 && b.width > 50 })
-        if (!host) return JSON.stringify({ err: 'no-onscreen-pane' })
-        const hb = host.getBoundingClientRect()
+            .map(c => { const b = c.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)] })
+            .filter(h => h[0] > -100 && h[2] > 50)
+        if (!hosts.length) return JSON.stringify({ err: 'no-onscreen-pane' })
         const views = win.contentView.children.map(v => {
             const b = v.getBounds()
             return { url: (v.webContents.getURL() || '').slice(0, 40), b: [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)] }
         })
-        return JSON.stringify({ host: [Math.round(hb.x), Math.round(hb.y), Math.round(hb.width), Math.round(hb.height)], f, views })
+        return JSON.stringify({ hosts, f, views })
     })()`))
     if (state.err) { throw new Error(state.err) }
-    const match = state.views.find(v => v.b[2] > 50
-        && Math.abs(v.b[0] - state.host[0] * state.f) < 15
-        && Math.abs(v.b[1] - state.host[1] * state.f) < 15
-        && Math.abs(v.b[2] - state.host[2] * state.f) < 30)
+    const match = state.views.find(v => v.url.includes('example.com') && v.b[2] > 50
+        && state.hosts.some(h => Math.abs(v.b[0] - h[0] * state.f) < 15
+            && Math.abs(v.b[1] - h[1] * state.f) < 15
+            && Math.abs(v.b[2] - h[2] * state.f) < 30))
     check(!!match, 'swapped-in pane has its native view glued on screen',
-        `host=${state.host} zoom=${state.f}` + (match ? ` view=${match.b} (${match.url})` : ' — NO matching view'))
+        `hosts=${JSON.stringify(state.hosts)} zoom=${state.f}` + (match ? ` view=${match.b} (${match.url})` : ' — NO example.com view glued to any host'))
 
     // 5. page actually loaded in that view (not about:blank)
     check(!!match && match.url.includes('example.com'), 'swapped-in view navigated to the profile URL', match ? match.url : '')
